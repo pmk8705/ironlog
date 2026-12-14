@@ -1,7 +1,7 @@
 /* IronLog — 웨이트 트레이닝 기록 (1단계: 달력 · 하루 기록 · 운동 추가 · 세트 입력) */
 'use strict';
 
-const APP_VERSION = '0.7.3';
+const APP_VERSION = '0.8.0';
 const STORE_KEY = 'ironlog-v1';
 const PARTS = ['가슴', '등', '하체', '어깨', '팔', '코어', '유산소'];
 const PART_COLOR = {
@@ -1071,6 +1071,7 @@ function tickRest() {
   if (left <= 0) return finishRest();
   $('restTime').textContent = mmss(left);
   $('restFill').style.width = Math.min(100, left / rest.total * 100) + '%';
+  if (pip.on) pipDraw();
 }
 function finishRest() {
   clearInterval(rest.iv);
@@ -1079,6 +1080,7 @@ function finishRest() {
   $('restFill').style.width = '0%';
   $('restLabel').textContent = '쉬는 시간 끝! 다음 세트 가요';
   $('restBar').classList.add('finished');
+  if (pip.on) pipDraw();                    // 작은 창에 “끝!”
   beep();
   if (navigator.vibrate) navigator.vibrate([300, 150, 300]);
   restNotify('end');                        // 알림 소리·진동 (앱 밖에서도)
@@ -1090,7 +1092,80 @@ function stopRest() {
   rest.iv = null;
   document.body.classList.remove('timer-on');
   restNotify('close');
+  pipClose();
 }
+
+/* ───────── 작은 창(화면 속 화면)으로 휴식 시간 띄우기 ─────────
+ * 다른 앱을 쓰는 동안에도 화면 구석에 남은 시간이 보인다. 캔버스에 그린 화면을 소리 없는 영상으로 만들어
+ * 크롬의 “화면 속 화면”으로 띄운다(소리가 없어 듣던 음악은 그대로). 폰 규칙상 버튼을 눌러야만 띄울 수 있다. */
+const pip = { canvas: null, video: null, on: false };
+function pipSupported() {
+  return !!(document.pictureInPictureEnabled && window.HTMLCanvasElement && HTMLCanvasElement.prototype.captureStream);
+}
+function pipDraw() {
+  if (!pip.canvas) return;
+  const c = pip.canvas, g = c.getContext('2d'), W = c.width, H = c.height;
+  const done = !rest.iv;
+  const left = Math.max(0, Math.ceil((rest.end - Date.now()) / 1000));
+  g.fillStyle = done ? '#2f9e57' : '#1f2a44';
+  g.fillRect(0, 0, W, H);
+  if (!done) {
+    g.fillStyle = '#f2711c';
+    g.fillRect(0, 0, W * Math.min(1, left / rest.total), 12);
+  }
+  g.fillStyle = '#ffffff';
+  g.textAlign = 'center';
+  g.textBaseline = 'middle';
+  g.font = 'bold 132px sans-serif';
+  g.fillText(done ? '끝!' : mmss(left), W / 2, H / 2 - 6);
+  g.font = '30px sans-serif';
+  g.globalAlpha = 0.85;
+  g.fillText(done ? '다음 세트 가요' : '쉬는 시간', W / 2, H - 34);
+  g.globalAlpha = 1;
+}
+function renderPipBtn() {
+  const b = $('pipBtn');
+  if (!b) return;
+  b.hidden = !pipSupported();
+  b.classList.toggle('on', pip.on);
+  b.setAttribute('aria-label', pip.on ? '작은 창 닫기' : '작은 창으로 띄우기');
+}
+async function pipOpen() {
+  if (!pipSupported()) { toast('이 폰(브라우저)은 작은 창을 지원하지 않아요'); return; }
+  if (!rest.iv) return;
+  try {
+    if (!pip.canvas) {
+      pip.canvas = document.createElement('canvas');
+      pip.canvas.width = 480;
+      pip.canvas.height = 270;
+      pip.video = document.createElement('video');
+      pip.video.muted = true;
+      pip.video.playsInline = true;
+      pip.video.className = 'pip-video';
+      document.body.appendChild(pip.video);
+      pip.video.addEventListener('leavepictureinpicture', () => { pip.on = false; renderPipBtn(); });
+      pip.video.addEventListener('pause', () => { if (pip.on) pip.video.play().catch(() => {}); });   // 작은 창의 일시정지는 무시
+    }
+    pipDraw();
+    if (!pip.video.srcObject) pip.video.srcObject = pip.canvas.captureStream();
+    await pip.video.play();
+    await pip.video.requestPictureInPicture();
+    pip.on = true;
+    renderPipBtn();
+    pipDraw();
+  } catch (e) {
+    pip.on = false;
+    renderPipBtn();
+    toast('작은 창을 띄우지 못했어요. 크롬의 “화면 속 화면” 허용을 확인해 주세요');
+  }
+}
+function pipClose() {
+  if (!pip.on && !document.pictureInPictureElement) return;
+  pip.on = false;
+  if (document.pictureInPictureElement) document.exitPictureInPicture().catch(() => {});
+  renderPipBtn();
+}
+renderPipBtn();
 /* 앱 안 소리: 미디어 볼륨을 따라감. 또렷하게 들리도록 높낮이 두 음을 세 번 */
 function beep() {
   if (!audioCtx) return;
@@ -1181,6 +1256,7 @@ $('restBar').addEventListener('click', e => {
   if (!b) return;
   const v = b.dataset.rest;
   if (v === 'edit') return openRestModal('running', rest.exId ? getEx(rest.exId) : null);
+  if (v === 'pip') return pip.on ? pipClose() : pipOpen();
   if (v === 'skip' || !rest.iv) return stopRest();
   const d = Number(v);
   rest.end = Math.max(Date.now() + 1000, rest.end + d * 1000);
