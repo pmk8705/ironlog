@@ -1,7 +1,7 @@
 /* IronLog — 웨이트 트레이닝 기록 (1단계: 달력 · 하루 기록 · 운동 추가 · 세트 입력) */
 'use strict';
 
-const APP_VERSION = '0.5.2';
+const APP_VERSION = '0.6.0';
 const STORE_KEY = 'ironlog-v1';
 const PARTS = ['가슴', '등', '하체', '어깨', '팔', '코어', '유산소'];
 const PART_COLOR = {
@@ -383,7 +383,7 @@ function renderDay() {
       (it.memo ? '<div class="card-meta">📝 ' + esc(it.memo) + '</div>' : '') +
       '</button><div class="card-side">' +
       (date !== today ? '<button class="mini-btn copy" data-act="copyOne" data-id="' + it.id + '">＋오늘</button>' : '') +
-      '<button class="mini-btn del" data-act="del" data-id="' + it.id + '" aria-label="삭제">삭제</button>' +
+      '<button class="mini-btn edit" data-act="menu" data-id="' + it.id + '" aria-label="편집">편집</button>' +
       '</div></div>';
   });
 
@@ -436,14 +436,7 @@ $('dayView').addEventListener('click', e => {
     save(); renderDay(); renderCalendar();
     return;
   }
-  if (act === 'del') {
-    const it = findItem(b.dataset.id);
-    if (!it || !confirm(getEx(it.ex).name + ' 기록을 지울까요?')) return;
-    const day = db.days[curDate];
-    day.items = day.items.filter(x => x !== it);
-    save(); renderDay(); renderCalendar();
-    return;
-  }
+  if (act === 'menu') return openItemMenu(b.dataset.id);
   if (act === 'copyOne') {
     const it = findItem(b.dataset.id);
     if (it) copyToToday([it]);
@@ -486,12 +479,18 @@ const PICK_CATS = [
 ];
 let pickerFilter = null;   // null = 분류 화면 / { kind, sub }
 let pickerSel = [];        // 담은 종목 id (누른 순서)
+let pickerInsertAt = null; // 숫자면 그 자리에 끼워 넣기 (null = 맨 아래)
+let pickerReplaceId = null; // 종목 바꾸기 중인 항목 id
 /* 목록 화면도 뒤로 가기 한 칸으로 다룬다: 뒤로 가면 분류 화면으로 */
 const pickerListLayer = { classList: { add() {}, remove() { pickerFilter = null; renderPicker(); } } };
 
-function openPicker() {
+function openPicker(opts) {
+  opts = opts || {};
   pickerFilter = null;
   pickerSel = [];
+  pickerInsertAt = typeof opts.insertAt === 'number' ? opts.insertAt : null;
+  pickerReplaceId = opts.replace || null;
+  $('pickerTray').hidden = !!pickerReplaceId;
   $('pickerSearch').value = '';
   renderPicker();
   openLayer($('pickerView'));
@@ -579,6 +578,8 @@ function renderPicker() {
           '<span class="pk-name">' + s.name + ' <b>' + n + '</b></span></button>';
       }).join('') + '</div></div>';
   }
+  if (pickerReplaceId) title = '⇄ 바꿀 종목을 고르세요' + (title ? ' · ' + title : '');
+  else if (pickerInsertAt != null && !title) title = '고른 운동은 선택한 카드 바로 아래에 들어가요';
   $('pickerSubbar').textContent = title;
   $('pickerSubbar').hidden = !title;
   $('pickerList').innerHTML = html;
@@ -622,6 +623,7 @@ $('pickerList').addEventListener('click', e => {
     return;
   }
   const r = e.target.closest('.ex-main[data-ex]');
+  if (r && pickerReplaceId) return replaceExercise(pickerReplaceId, r.dataset.ex);
   if (r) {
     const id = r.dataset.ex, k = pickerSel.indexOf(id);
     if (k >= 0) pickerSel.splice(k, 1); else pickerSel.push(id);
@@ -636,7 +638,12 @@ $('pickerSelList').addEventListener('click', e => {
 });
 $('pickerDone').addEventListener('click', () => {
   if (!pickerSel.length) return;
-  const added = pickerSel.map(id => addExerciseItem(id));
+  let at = pickerInsertAt;
+  const added = pickerSel.map(id => {
+    const it = addExerciseItem(id, at);
+    if (at != null) at++;
+    return it;
+  });
   save();
   renderDay();
   pickerSel = [];
@@ -648,7 +655,7 @@ $('pickerDone').addEventListener('click', () => {
   history.go(-(stack.length - depth));
 });
 
-function addExerciseItem(exId) {
+function addExerciseItem(exId, at) {
   const ex = getEx(exId);
   const prev = prevSets(exId, curDate);
   const unit = db.units[exId] || (prev && prev.unit) || db.unit;
@@ -658,12 +665,82 @@ function addExerciseItem(exId) {
     return c;
   }) : [cloneSetAsPlan(ex.type, {})];
   const item = { id: uid(), ex: exId, memo: '', unit: unit, sets: sets };
-  ensureDay(curDate).items.push(item);
+  const items = ensureDay(curDate).items;
+  if (typeof at === 'number' && at >= 0 && at < items.length) items.splice(at, 0, item);
+  else items.push(item);
   return item;
+}
+
+/* 종목 바꾸기: 세트 기록은 그대로, 기록 방식이 다르면 칸만 새로 (세트 수·웜업·휴식은 유지) */
+function replaceExercise(itemId, exId) {
+  const it = findItem(itemId);
+  if (!it) return;
+  if (it.ex === exId) { toast('같은 종목이에요'); return; }
+  const from = getEx(it.ex), to = getEx(exId);
+  if (from.type !== to.type) {
+    it.sets = it.sets.map(s => {
+      const o = cloneSetAsPlan(to.type, {});
+      if (s.warmup) o.warmup = true;
+      if (typeof s.rest === 'number') o.rest = s.rest;
+      return o;
+    });
+  }
+  it.ex = exId;
+  save();
+  renderDay();
+  renderCalendar();
+  pickerReplaceId = null;
+  const depth = stack.indexOf($('pickerView'));
+  afterPop = () => toast(from.name + ' → ' + to.name + (from.type !== to.type ? ' (기록 방식이 달라 숫자 칸을 비웠어요)' : ''));
+  history.go(-(stack.length - depth));
+}
+
+/* 운동 카드 편집 창: 순서 바꾸기·이 운동 다음에 추가·종목 바꾸기·삭제 */
+function openItemMenu(id) {
+  const draw = () => {
+    const items = db.days[curDate] ? db.days[curDate].items : [];
+    const i = items.findIndex(x => x.id === id);
+    if (i < 0) return;
+    const ex = getEx(items[i].ex);
+    $('modalBox').innerHTML = '<h3>' + esc(ex.name) + ' <small class="pos">' + (i + 1) + ' / ' + items.length + '번째</small></h3>' +
+      '<div class="move-row"><button class="move-btn" data-m="up"' + (i === 0 ? ' disabled' : '') + '>⬆ 위로</button>' +
+      '<button class="move-btn" data-m="down"' + (i === items.length - 1 ? ' disabled' : '') + '>⬇ 아래로</button></div>' +
+      '<button class="menu-btn" data-m="insert">＋ 이 운동 다음에 운동 추가<small>고른 운동이 이 카드 바로 아래에 들어가요.</small></button>' +
+      '<button class="menu-btn" data-m="replace">⇄ 다른 종목으로 바꾸기<small>적어 둔 무게·횟수는 그대로 두고 종목만 바꿔요.</small></button>' +
+      '<button class="menu-btn danger" data-m="del">🗑 이 운동 삭제</button>' +
+      '<div class="modal-foot"><button class="ok" data-back>닫기</button></div>';
+  };
+  openModal('');
+  draw();
+  $('modalBox').onclick = e => {
+    const b = e.target.closest('[data-m]');
+    if (!b || b.disabled) return;
+    const day = db.days[curDate];
+    if (!day) return;
+    const i = day.items.findIndex(x => x.id === id);
+    if (i < 0) return;
+    const m = b.dataset.m;
+    if (m === 'up' || m === 'down') {
+      const j = m === 'up' ? i - 1 : i + 1;
+      const t = day.items[i]; day.items[i] = day.items[j]; day.items[j] = t;
+      save(); renderDay(); draw();
+      return;
+    }
+    if (m === 'del' && !confirm(getEx(day.items[i].ex).name + ' 기록을 지울까요?')) return;
+    $('modalBox').onclick = null;
+    if (m === 'insert') { afterPop = () => openPicker({ insertAt: i + 1 }); return goBack(); }
+    if (m === 'replace') { afterPop = () => openPicker({ replace: id }); return goBack(); }
+    if (m === 'del') {
+      day.items.splice(i, 1);
+      save(); renderDay(); renderCalendar();
+      goBack();
+    }
+  };
 }
 
 /* 종목 직접 추가 */
 function openModal(html) {
+  $('modalBox').onclick = null;
   $('modalBox').innerHTML = html;
   openLayer($('modal'));
 }
@@ -708,6 +785,11 @@ function openCustomForm() {
     db.custom.push(ex);
     rebuildExMap();
     save();
+    if (pickerReplaceId) {
+      const rid = pickerReplaceId;
+      afterPop = () => replaceExercise(rid, ex.id);
+      return goBack();
+    }
     pickerSel.push(ex.id);
     afterPop = () => { keepScroll(renderPicker); toast(ex.name + ' 을(를) 만들어 담았어요'); };
     goBack();

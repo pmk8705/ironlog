@@ -426,3 +426,12 @@ button.set-no:active { background: #e8f5ec; }
 /* 추정 1RM */
 .badge.orm { background: #fff4e6; color: #b35a00; font-weight: 700; }
 .summary.four { grid-template-columns: repeat(2, 1fr); }
+
+/* 운동 카드 편집 창 */
+.mini-btn.edit { color: var(--navy); }
+.pk-tray[hidden] { display: none; }
+.modal-box h3 .pos { font-size: 13px; font-weight: 500; color: var(--text-2); margin-left: 4px; }
+.move-row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 6px; }
+.move-btn { height: 52px; border-radius: 12px; background: #e7efff; color: var(--primary); font-size: 16px; font-weight: 700; }
+.move-btn:disabled { background: var(--bg-soft); color: var(--text-3); }
+.menu-btn.danger { color: var(--danger); }
