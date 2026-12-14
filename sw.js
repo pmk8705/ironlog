@@ -1,5 +1,5 @@
 /* IronLog 서비스 워커: 네트워크 우선 → 실패하면 캐시 (정적 파일을 바꾸면 CACHE 숫자를 올린다) */
-const CACHE = 'ironlog-cache-16';
+const CACHE = 'ironlog-cache-17';
 const FILES = [
   './', './index.html', './styles.css', './app.js', './exercises.js',
   './manifest.webmanifest', './icons/icon-192.png', './icons/icon-512.png', './icons/icon-maskable-512.png',
@@ -21,8 +21,10 @@ self.addEventListener('activate', e => {
 self.addEventListener('fetch', e => {
   const req = e.request;
   if (req.method !== 'GET' || new URL(req.url).origin !== location.origin) return;
+  // GitHub Pages 는 파일을 10분(max-age=600) 동안 다시 쓰게 해서, 그대로 받으면 올린 직후 옛 버전이 보인다.
+  // cache: 'no-cache' = 매번 서버에 바뀌었는지 물어봄(안 바뀌었으면 짧은 304 응답만).
   e.respondWith(
-    fetch(req)
+    fetch(req, { cache: 'no-cache' })
       .then(res => {
         if (res.ok) { const copy = res.clone(); caches.open(CACHE).then(c => c.put(req, copy)); }
         return res;
