@@ -1,7 +1,7 @@
 /* IronLog — 웨이트 트레이닝 기록 (1단계: 달력 · 하루 기록 · 운동 추가 · 세트 입력) */
 'use strict';
 
-const APP_VERSION = '0.7.2';
+const APP_VERSION = '0.7.3';
 const STORE_KEY = 'ironlog-v1';
 const PARTS = ['가슴', '등', '하체', '어깨', '팔', '코어', '유산소'];
 const PART_COLOR = {
@@ -47,8 +47,7 @@ function normalize(o) {
     units: plainObj(o.units),                 // 종목별 마지막 단위 { exId: 'lb' }
     rest: plainObj(o.rest),                   // 종목별 쉬는 시간(초) { exId: 90 }
     notify: o.notify !== false,               // 휴식 알림(앱 밖) 쓰기
-    notifyAsked: o.notifyAsked === true,      // 알림 켜기를 한 번 물어봤는지
-    keepAlive: o.keepAlive !== false          // 휴식 중 들리지 않는 소리로 앱이 멈추지 않게
+    notifyAsked: o.notifyAsked === true       // 알림 켜기를 한 번 물어봤는지
   };
   const days = (o.days && typeof o.days === 'object') ? o.days : {};
   Object.keys(days).forEach(k => {
@@ -1061,7 +1060,6 @@ function startRest(sec, label, exId) {
   rest.label = label;
   rest.shown = -1;
   askNotifyOnce();
-  keepAliveStart();
   $('restLabel').textContent = label;
   $('restBar').classList.remove('finished');
   document.body.classList.add('timer-on');
@@ -1073,7 +1071,6 @@ function tickRest() {
   if (left <= 0) return finishRest();
   $('restTime').textContent = mmss(left);
   $('restFill').style.width = Math.min(100, left / rest.total * 100) + '%';
-  if (document.hidden && left !== rest.shown) { rest.shown = left; restNotify('tick'); }
 }
 function finishRest() {
   clearInterval(rest.iv);
@@ -1083,7 +1080,6 @@ function finishRest() {
   $('restLabel').textContent = '쉬는 시간 끝! 다음 세트 가요';
   $('restBar').classList.add('finished');
   beep();
-  keepAliveStop();
   if (navigator.vibrate) navigator.vibrate([300, 150, 300]);
   restNotify('end');                        // 알림 소리·진동 (앱 밖에서도)
   rest.hideT = setTimeout(stopRest, document.hidden ? 60000 : 5000);
@@ -1092,34 +1088,8 @@ function stopRest() {
   clearInterval(rest.iv);
   clearTimeout(rest.hideT);
   rest.iv = null;
-  keepAliveStop();
   document.body.classList.remove('timer-on');
   restNotify('close');
-}
-
-/* 휴식 중 앱이 멈추지 않게: 사람 귀에는 안 들릴 만큼 작은 소리를 계속 낸다.
- * 안드로이드 크롬은 뒤로 간 앱을 곧 멈추지만, 소리를 내는 앱은 멈추지 않는다. 휴식이 끝나면 바로 끈다. */
-let keepNode = null;
-function keepAliveStart() {
-  if (!db.keepAlive || !audioCtx || keepNode) return;
-  try {
-    const rate = audioCtx.sampleRate, len = rate * 2;
-    const buf = audioCtx.createBuffer(1, len, rate), d = buf.getChannelData(0);
-    for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
-    const src = audioCtx.createBufferSource();
-    src.buffer = buf;
-    src.loop = true;
-    const g = audioCtx.createGain();
-    g.gain.value = 0.0008;                 // 약 -62dB: 귀로는 거의 안 들림
-    src.connect(g); g.connect(audioCtx.destination);
-    src.start();
-    keepNode = src;
-  } catch (e) { keepNode = null; }
-}
-function keepAliveStop() {
-  if (!keepNode) return;
-  try { keepNode.stop(); } catch (e) { /* 이미 멈춤 */ }
-  keepNode = null;
 }
 /* 앱 안 소리: 미디어 볼륨을 따라감. 또렷하게 들리도록 높낮이 두 음을 세 번 */
 function beep() {
@@ -1164,10 +1134,10 @@ function restNotify(kind) {
       const left = Math.max(0, Math.ceil((rest.end - Date.now()) / 1000));
       const e = new Date(rest.end);
       const endTxt = pad(new Date(rest.end).getHours()) + ':' + pad(new Date(rest.end).getMinutes()) + ':' + pad(new Date(rest.end).getSeconds());
-      return reg.showNotification('휴식 ' + mmss(left) + ' 남음 · ' + endTxt + ' 끝', {
+      // 앱이 뒤에서 멈출 수 있어 줄어드는 숫자 대신 끝나는 시각만 보여 준다 (멈춰도 틀리지 않음)
+      return reg.showNotification('휴식 중 · ' + endTxt + '에 끝나요', {
         tag: REST_TAG, renotify: false, silent: true, requireInteraction: true, icon: icon, badge: icon,
         body: rest.label,
-        actions: [{ action: 'plus', title: '+15초' }, { action: 'skip', title: '건너뛰기' }],
         data: { kind: 'tick' }
       });
     }
@@ -1199,15 +1169,11 @@ function requestNotify() {
     if ($('notifyBtn')) $('notifyBtn').innerHTML = notifyBtnHtml();
   });
 }
-function keepBtnHtml() {
-  return '앱 밖에서도 타이머 계속: <b>' + (db.keepAlive ? '켜짐' : '꺼짐') + '</b>' +
-    '<small>쉬는 동안 들리지 않는 아주 작은 소리를 내서 폰이 앱을 멈추지 않게 해요. 음악이 끊기는 등 문제가 있으면 끄세요.</small>';
-}
 function notifyBtnHtml() {
   const p = 'Notification' in window ? Notification.permission : 'none';
   const st = p === 'none' ? '지원 안 됨' : p === 'denied' ? '차단됨' : p === 'granted' && db.notify ? '켜짐' : '꺼짐';
   const help = p === 'denied' ? '크롬 ⋮ → 설정 → 사이트 설정 → 알림에서 이 사이트를 허용해 주세요.'
-    : '쉬는 동안 알림창에 남은 시간이 보이고, 끝나면 알림 소리·진동이 나요.';
+    : '쉬는 동안 앱을 나가면 알림창에 끝나는 시각이 보이고, 끝나면 알림 소리·진동이 나요(앱이 뒤에서 멈추면 늦을 수 있어요).';
   return '휴식 알림 (앱 밖): <b>' + st + '</b><small>' + help + '</small>';
 }
 $('restBar').addEventListener('click', e => {
@@ -1223,7 +1189,7 @@ $('restBar').addEventListener('click', e => {
 });
 document.addEventListener('visibilitychange', () => {
   if (!rest.iv) return;
-  if (document.hidden) { rest.shown = -1; tickRest(); }      // 나가자마자 알림 띄우기
+  if (document.hidden) { tickRest(); if (rest.iv) restNotify('tick'); }   // 나가자마자 끝나는 시각 알림 한 번
   else { restNotify('close'); tickRest(); }                   // 돌아오면 알림 닫기
 });
 
@@ -1393,7 +1359,6 @@ $('openSettings').onclick = () => {
   openModal('<h3>설정</h3>' +
     '<button class="menu-btn" id="unitBtn">새 종목 기본 무게 단위: <b>' + db.unit + '</b><small>누르면 kg ⇄ lb. 종목마다 세트 입력 화면의 단위 버튼으로 따로 바꿀 수 있어요.</small></button>' +
     '<button class="menu-btn" id="notifyBtn">' + notifyBtnHtml() + '</button>' +
-    '<button class="menu-btn" id="keepBtn">' + keepBtnHtml() + '</button>' +
     '<button class="menu-btn" id="exportBtn">백업 파일 내보내기<small>모든 기록을 JSON 파일로 저장해요. 가끔 해 두세요.</small></button>' +
     '<button class="menu-btn" id="importBtn">백업 파일 가져오기<small>기존 기록에 합치거나 전부 바꿀 수 있어요.</small></button>' +
     '<p class="hint">IronLog ' + APP_VERSION + ' · 운동한 날 ' + n + '일 · 내 종목 ' + db.custom.length + '개<br>기록은 이 폰(브라우저)에만 저장돼요.</p>' +
@@ -1402,12 +1367,6 @@ $('openSettings').onclick = () => {
     db.unit = db.unit === 'lb' ? 'kg' : 'lb';
     save();
     $('unitBtn').querySelector('b').textContent = db.unit;
-  };
-  $('keepBtn').onclick = () => {
-    db.keepAlive = !db.keepAlive;
-    save();
-    if (!db.keepAlive) keepAliveStop(); else if (rest.iv) keepAliveStart();
-    $('keepBtn').innerHTML = keepBtnHtml();
   };
   $('notifyBtn').onclick = () => {
     const p = 'Notification' in window ? Notification.permission : 'none';
