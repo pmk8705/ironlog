@@ -1,7 +1,7 @@
 /* IronLog — 웨이트 트레이닝 기록 (1단계: 달력 · 하루 기록 · 운동 추가 · 세트 입력) */
 'use strict';
 
-const APP_VERSION = '0.6.1';
+const APP_VERSION = '0.7.0';
 const STORE_KEY = 'ironlog-v1';
 const PARTS = ['가슴', '등', '하체', '어깨', '팔', '코어', '유산소'];
 const PART_COLOR = {
@@ -45,7 +45,9 @@ function normalize(o) {
     favs: Array.isArray(o.favs) ? o.favs.filter(x => typeof x === 'string') : [],
     unit: o.unit === 'lb' ? 'lb' : 'kg',     // 새 종목의 기본 무게 단위
     units: plainObj(o.units),                 // 종목별 마지막 단위 { exId: 'lb' }
-    rest: plainObj(o.rest)                    // 종목별 쉬는 시간(초) { exId: 90 }
+    rest: plainObj(o.rest),                   // 종목별 쉬는 시간(초) { exId: 90 }
+    notify: o.notify !== false,               // 휴식 알림(앱 밖) 쓰기
+    notifyAsked: o.notifyAsked === true       // 알림 켜기를 한 번 물어봤는지
   };
   const days = (o.days && typeof o.days === 'object') ? o.days : {};
   Object.keys(days).forEach(k => {
@@ -1041,7 +1043,7 @@ function refreshPlaceholders(it) {
 }
 
 /* ───────── 쉬는 시간 타이머 (끝나는 시각 기준이라 화면이 꺼졌다 켜져도 맞음) ───────── */
-const rest = { end: 0, total: 0, iv: null, hideT: null, exId: null };
+const rest = { end: 0, total: 0, iv: null, hideT: null, exId: null, label: '', shown: -1 };
 let audioCtx = null;
 const mmss = sec => Math.floor(sec / 60) + ':' + pad(sec % 60);
 function startRest(sec, label, exId) {
@@ -1055,6 +1057,9 @@ function startRest(sec, label, exId) {
   clearTimeout(rest.hideT);
   rest.total = sec;
   rest.end = Date.now() + sec * 1000;
+  rest.label = label;
+  rest.shown = -1;
+  askNotifyOnce();
   $('restLabel').textContent = label;
   $('restBar').classList.remove('finished');
   document.body.classList.add('timer-on');
@@ -1066,6 +1071,7 @@ function tickRest() {
   if (left <= 0) return finishRest();
   $('restTime').textContent = mmss(left);
   $('restFill').style.width = Math.min(100, left / rest.total * 100) + '%';
+  if (document.hidden && left !== rest.shown) { rest.shown = left; restNotify('tick'); }
 }
 function finishRest() {
   clearInterval(rest.iv);
@@ -1076,28 +1082,99 @@ function finishRest() {
   $('restBar').classList.add('finished');
   beep();
   if (navigator.vibrate) navigator.vibrate([300, 150, 300]);
-  rest.hideT = setTimeout(stopRest, 5000);
+  restNotify('end');                        // 알림 소리·진동 (앱 밖에서도)
+  rest.hideT = setTimeout(stopRest, document.hidden ? 60000 : 5000);
 }
 function stopRest() {
   clearInterval(rest.iv);
   clearTimeout(rest.hideT);
   rest.iv = null;
   document.body.classList.remove('timer-on');
+  restNotify('close');
 }
+/* 앱 안 소리: 미디어 볼륨을 따라감. 또렷하게 들리도록 높낮이 두 음을 세 번 */
 function beep() {
   if (!audioCtx) return;
   try {
-    [0, 0.35, 0.7].forEach(t => {
-      const o = audioCtx.createOscillator(), g = audioCtx.createGain();
-      o.frequency.value = 880;
-      o.connect(g); g.connect(audioCtx.destination);
-      const s = audioCtx.currentTime + t;
-      g.gain.setValueAtTime(0.0001, s);
-      g.gain.exponentialRampToValueAtTime(0.4, s + 0.02);
-      g.gain.exponentialRampToValueAtTime(0.0001, s + 0.25);
-      o.start(s); o.stop(s + 0.3);
+    if (audioCtx.state === 'suspended') audioCtx.resume();
+    [0, 0.45, 0.9].forEach(t => {
+      [[988, 0], [1319, 0.13]].forEach(([f, dt]) => {
+        const o = audioCtx.createOscillator(), g = audioCtx.createGain();
+        o.type = 'triangle';
+        o.frequency.value = f;
+        o.connect(g); g.connect(audioCtx.destination);
+        const s = audioCtx.currentTime + t + dt;
+        g.gain.setValueAtTime(0.0001, s);
+        g.gain.exponentialRampToValueAtTime(0.9, s + 0.015);
+        g.gain.exponentialRampToValueAtTime(0.0001, s + 0.22);
+        o.start(s); o.stop(s + 0.25);
+      });
     });
   } catch (e) { /* 소리 실패는 무시 */ }
+}
+
+/* ───────── 휴식 알림 (앱 밖에서 남은 시간 · 끝나면 알림 소리·진동) ─────────
+ * 서버 없이 서비스 워커의 showNotification 으로 띄운다. 앱이 뒤에서 살아 있는 동안 1초마다 갱신. */
+const REST_TAG = 'ironlog-rest';
+function notifyReady() {
+  return db.notify && 'Notification' in window && Notification.permission === 'granted' && 'serviceWorker' in navigator;
+}
+function swReg() {
+  try { return navigator.serviceWorker.getRegistration(); } catch (e) { return Promise.resolve(null); }
+}
+function restNotify(kind) {
+  if (kind === 'close' ? !('serviceWorker' in navigator) : !notifyReady()) return;
+  swReg().then(reg => {
+    if (!reg) return;
+    if (kind === 'close') {
+      return reg.getNotifications({ tag: REST_TAG }).then(ns => ns.forEach(n => n.close()));
+    }
+    const icon = 'icons/icon-192.png';
+    if (kind === 'tick') {
+      if (!rest.iv) return;
+      const left = Math.max(0, Math.ceil((rest.end - Date.now()) / 1000));
+      const e = new Date(rest.end);
+      return reg.showNotification('휴식 ' + mmss(left) + ' 남음', {
+        tag: REST_TAG, renotify: false, silent: true, requireInteraction: true, icon: icon, badge: icon,
+        body: rest.label + '\n' + pad(e.getHours()) + ':' + pad(e.getMinutes()) + ':' + pad(e.getSeconds()) + '에 끝나요',
+        actions: [{ action: 'plus', title: '+15초' }, { action: 'skip', title: '건너뛰기' }],
+        data: { kind: 'tick' }
+      });
+    }
+    return reg.showNotification('쉬는 시간 끝! 다음 세트 가요', {
+      tag: REST_TAG, renotify: true, silent: false, vibrate: [300, 150, 300, 150, 300], icon: icon, badge: icon,
+      body: rest.label, data: { kind: 'end' }
+    });
+  }).catch(() => {});
+}
+/* 알림 버튼(+15초·건너뛰기)은 서비스 워커가 앱으로 전해 준다 */
+if ('serviceWorker' in navigator) {
+  navigator.serviceWorker.addEventListener('message', e => {
+    const a = e.data && e.data.restAction;
+    if (a === 'skip') stopRest();
+    else if (a === 'plus' && rest.iv) { rest.end += 15000; rest.total += 15; rest.shown = -1; tickRest(); }
+  });
+}
+function askNotifyOnce() {
+  if (db.notifyAsked || !('Notification' in window) || Notification.permission !== 'default') return;
+  db.notifyAsked = true;
+  save();
+  setTimeout(() => toast('앱 밖에서도 남은 휴식 시간을 보려면', '알림 켜기', requestNotify), 600);
+}
+function requestNotify() {
+  if (!('Notification' in window)) { toast('이 브라우저는 알림을 지원하지 않아요'); return; }
+  Notification.requestPermission().then(p => {
+    if (p === 'granted') { db.notify = true; save(); toast('휴식 알림을 켰어요'); }
+    else toast('알림이 꺼져 있어요. ⚙ 설정에서 다시 켤 수 있어요');
+    if ($('notifyBtn')) $('notifyBtn').innerHTML = notifyBtnHtml();
+  });
+}
+function notifyBtnHtml() {
+  const p = 'Notification' in window ? Notification.permission : 'none';
+  const st = p === 'none' ? '지원 안 됨' : p === 'denied' ? '차단됨' : p === 'granted' && db.notify ? '켜짐' : '꺼짐';
+  const help = p === 'denied' ? '크롬 ⋮ → 설정 → 사이트 설정 → 알림에서 이 사이트를 허용해 주세요.'
+    : '쉬는 동안 알림창에 남은 시간이 보이고, 끝나면 알림 소리·진동이 나요.';
+  return '휴식 알림 (앱 밖): <b>' + st + '</b><small>' + help + '</small>';
 }
 $('restBar').addEventListener('click', e => {
   const b = e.target.closest('[data-rest]');
@@ -1110,7 +1187,11 @@ $('restBar').addEventListener('click', e => {
   rest.total = Math.max(rest.total + d, Math.ceil((rest.end - Date.now()) / 1000));
   tickRest();
 });
-document.addEventListener('visibilitychange', () => { if (!document.hidden && rest.iv) tickRest(); });
+document.addEventListener('visibilitychange', () => {
+  if (!rest.iv) return;
+  if (document.hidden) { rest.shown = -1; tickRest(); }      // 나가자마자 알림 띄우기
+  else { restNotify('close'); tickRest(); }                   // 돌아오면 알림 닫기
+});
 
 /* 쉬는 시간 입력 창
  *  default: 세트 입력 화면 ⏱ 버튼 → 이 종목 기본값 저장 / 지금 시작
@@ -1277,14 +1358,21 @@ $('openSettings').onclick = () => {
   const n = workoutDates().length;
   openModal('<h3>설정</h3>' +
     '<button class="menu-btn" id="unitBtn">새 종목 기본 무게 단위: <b>' + db.unit + '</b><small>누르면 kg ⇄ lb. 종목마다 세트 입력 화면의 단위 버튼으로 따로 바꿀 수 있어요.</small></button>' +
+    '<button class="menu-btn" id="notifyBtn">' + notifyBtnHtml() + '</button>' +
     '<button class="menu-btn" id="exportBtn">백업 파일 내보내기<small>모든 기록을 JSON 파일로 저장해요. 가끔 해 두세요.</small></button>' +
-    '<button class="menu-btn" id="importBtn">백업 파일 가져오기<small>지금 기록을 백업 파일 내용으로 바꿔요.</small></button>' +
+    '<button class="menu-btn" id="importBtn">백업 파일 가져오기<small>기존 기록에 합치거나 전부 바꿀 수 있어요.</small></button>' +
     '<p class="hint">IronLog ' + APP_VERSION + ' · 운동한 날 ' + n + '일 · 내 종목 ' + db.custom.length + '개<br>기록은 이 폰(브라우저)에만 저장돼요.</p>' +
     '<div class="modal-foot"><button data-back>닫기</button></div>');
   $('unitBtn').onclick = () => {
     db.unit = db.unit === 'lb' ? 'kg' : 'lb';
     save();
     $('unitBtn').querySelector('b').textContent = db.unit;
+  };
+  $('notifyBtn').onclick = () => {
+    const p = 'Notification' in window ? Notification.permission : 'none';
+    if (p === 'default') return requestNotify();
+    if (p === 'granted') { db.notify = !db.notify; save(); if (!db.notify) restNotify('close'); }
+    $('notifyBtn').innerHTML = notifyBtnHtml();
   };
   $('exportBtn').onclick = exportBackup;
   $('importBtn').onclick = () => $('importFile').click();

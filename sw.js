@@ -1,5 +1,5 @@
 /* IronLog 서비스 워커: 네트워크 우선 → 실패하면 캐시 (정적 파일을 바꾸면 CACHE 숫자를 올린다) */
-const CACHE = 'ironlog-cache-15';
+const CACHE = 'ironlog-cache-16';
 const FILES = [
   './', './index.html', './styles.css', './app.js', './exercises.js',
   './manifest.webmanifest', './icons/icon-192.png', './icons/icon-512.png', './icons/icon-maskable-512.png',
@@ -29,4 +29,19 @@ self.addEventListener('fetch', e => {
       })
       .catch(() => caches.match(req).then(r => r || caches.match('./index.html')))
   );
+});
+
+/* 휴식 알림 누름: 버튼(+15초·건너뛰기)은 앱에 전달, 알림 자체를 누르면 앱 열기 */
+self.addEventListener('notificationclick', e => {
+  const action = e.action;
+  e.notification.close();
+  e.waitUntil(self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(list => {
+    const c = list[0];
+    if (action === 'plus' || action === 'skip') {
+      if (c) c.postMessage({ restAction: action });
+      return;
+    }
+    if (c) return c.focus();
+    return self.clients.openWindow('./');
+  }));
 });
