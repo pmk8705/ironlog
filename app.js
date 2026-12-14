@@ -1,7 +1,7 @@
 /* IronLog — 웨이트 트레이닝 기록 (1단계: 달력 · 하루 기록 · 운동 추가 · 세트 입력) */
 'use strict';
 
-const APP_VERSION = '0.6.0';
+const APP_VERSION = '0.6.1';
 const STORE_KEY = 'ironlog-v1';
 const PARTS = ['가슴', '등', '하체', '어깨', '팔', '코어', '유산소'];
 const PART_COLOR = {
@@ -372,7 +372,8 @@ function renderDay() {
     const work = it.sets.filter(s => !s.warmup);
     const done = work.filter(s => s.done).length;
     const setsTxt = it.sets.map(s => '<span class="' + (s.warmup ? 'warm' : s.done ? '' : 'plan') + '">' + (s.warmup ? 'W ' : '') + esc(fmtSet(ex.type, s, it.unit)) + '</span>').join(' · ');
-    html += '<div class="card" style="--pc:' + (PART_COLOR[ex.part] || PART_COLOR['기타']) + '">' +
+    html += '<div class="card" data-card="' + it.id + '" style="--pc:' + (PART_COLOR[ex.part] || PART_COLOR['기타']) + '">' +
+      (items.length > 1 ? '<span class="drag-handle" data-drag="' + it.id + '" aria-label="끌어서 순서 바꾸기">≡</span>' : '') +
       '<button class="card-main" data-act="open" data-id="' + it.id + '">' +
       '<div class="card-title">' + esc(ex.name) + '</div>' +
       '<div class="card-meta"><span class="badge">' + esc(ex.part) + '</span><span class="badge">' + esc(ex.equip) + '</span>' +
@@ -695,7 +696,62 @@ function replaceExercise(itemId, exId) {
   history.go(-(stack.length - depth));
 }
 
-/* 운동 카드 편집 창: 순서 바꾸기·이 운동 다음에 추가·종목 바꾸기·삭제 */
+/* 운동 카드 끌어서 순서 바꾸기: ≡ 손잡이에서만 시작(다른 곳은 그대로 스크롤), 가장자리에 가면 자동 스크롤 */
+let drag = null;
+function dragPlace() {
+  const cards = [...$('dayView').querySelectorAll('.card:not(.dragging)')];
+  const mid = drag.y;
+  const after = cards.find(c => { const r = c.getBoundingClientRect(); return mid < r.top + r.height / 2; });
+  if (after) { if (drag.ph.nextElementSibling !== after) after.before(drag.ph); }
+  else if (cards.length) { const last = cards[cards.length - 1]; if (last.nextElementSibling !== drag.ph) last.after(drag.ph); }
+}
+$('dayView').addEventListener('pointerdown', e => {
+  const h = e.target.closest('[data-drag]');
+  if (!h || drag) return;
+  e.preventDefault();
+  const card = h.closest('.card');
+  const r = card.getBoundingClientRect();
+  const ph = document.createElement('div');
+  ph.className = 'card-ph';
+  ph.style.height = r.height + 'px';
+  card.before(ph);
+  card.classList.add('dragging');
+  card.style.width = r.width + 'px';
+  card.style.left = r.left + 'px';
+  card.style.top = r.top + 'px';
+  drag = { id: h.dataset.drag, card, ph, offY: e.clientY - r.top, y: e.clientY, scroll: $('dayView').querySelector('.scroll') };
+  try { h.setPointerCapture(e.pointerId); } catch (err) { /* 무시 */ }
+  if (navigator.vibrate) navigator.vibrate(15);
+  drag.iv = setInterval(() => {            // 위·아래 가장자리에서 자동 스크롤
+    const sr = drag.scroll.getBoundingClientRect();
+    let d = 0;
+    if (drag.y < sr.top + 70) d = -10;
+    else if (drag.y > sr.bottom - 110) d = 10;
+    if (d) { drag.scroll.scrollTop += d; dragPlace(); }
+  }, 16);
+});
+document.addEventListener('pointermove', e => {
+  if (!drag) return;
+  drag.y = e.clientY;
+  drag.card.style.top = (e.clientY - drag.offY) + 'px';
+  dragPlace();
+});
+function dragEnd() {
+  if (!drag) return;
+  clearInterval(drag.iv);
+  const ids = [];
+  $('dayView').querySelectorAll('.card:not(.dragging), .card-ph').forEach(el => ids.push(el.classList.contains('card-ph') ? drag.id : el.dataset.card));
+  const day = db.days[curDate];
+  const before = day.items.map(x => x.id).join();
+  day.items.sort((a, b) => ids.indexOf(a.id) - ids.indexOf(b.id));
+  drag = null;
+  if (day.items.map(x => x.id).join() !== before) save();
+  renderDay();
+}
+document.addEventListener('pointerup', dragEnd);
+document.addEventListener('pointercancel', dragEnd);
+
+/* 운동 카드 편집 창: 이 운동 다음에 추가·종목 바꾸기·삭제 */
 function openItemMenu(id) {
   const draw = () => {
     const items = db.days[curDate] ? db.days[curDate].items : [];
@@ -703,8 +759,6 @@ function openItemMenu(id) {
     if (i < 0) return;
     const ex = getEx(items[i].ex);
     $('modalBox').innerHTML = '<h3>' + esc(ex.name) + ' <small class="pos">' + (i + 1) + ' / ' + items.length + '번째</small></h3>' +
-      '<div class="move-row"><button class="move-btn" data-m="up"' + (i === 0 ? ' disabled' : '') + '>⬆ 위로</button>' +
-      '<button class="move-btn" data-m="down"' + (i === items.length - 1 ? ' disabled' : '') + '>⬇ 아래로</button></div>' +
       '<button class="menu-btn" data-m="insert">＋ 이 운동 다음에 운동 추가<small>고른 운동이 이 카드 바로 아래에 들어가요.</small></button>' +
       '<button class="menu-btn" data-m="replace">⇄ 다른 종목으로 바꾸기<small>적어 둔 무게·횟수는 그대로 두고 종목만 바꿔요.</small></button>' +
       '<button class="menu-btn danger" data-m="del">🗑 이 운동 삭제</button>' +
@@ -720,12 +774,6 @@ function openItemMenu(id) {
     const i = day.items.findIndex(x => x.id === id);
     if (i < 0) return;
     const m = b.dataset.m;
-    if (m === 'up' || m === 'down') {
-      const j = m === 'up' ? i - 1 : i + 1;
-      const t = day.items[i]; day.items[i] = day.items[j]; day.items[j] = t;
-      save(); renderDay(); draw();
-      return;
-    }
     if (m === 'del' && !confirm(getEx(day.items[i].ex).name + ' 기록을 지울까요?')) return;
     $('modalBox').onclick = null;
     if (m === 'insert') { afterPop = () => openPicker({ insertAt: i + 1 }); return goBack(); }
