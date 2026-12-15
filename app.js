@@ -1,7 +1,7 @@
 /* IronLog — 웨이트 트레이닝 기록 (1단계: 달력 · 하루 기록 · 운동 추가 · 세트 입력) */
 'use strict';
 
-const APP_VERSION = '0.8.0';
+const APP_VERSION = '0.8.1';
 const STORE_KEY = 'ironlog-v1';
 const PARTS = ['가슴', '등', '하체', '어깨', '팔', '코어', '유산소'];
 const PART_COLOR = {
@@ -1111,16 +1111,17 @@ function pipDraw() {
   g.fillRect(0, 0, W, H);
   if (!done) {
     g.fillStyle = '#f2711c';
-    g.fillRect(0, 0, W * Math.min(1, left / rest.total), 12);
+    g.fillRect(0, 0, W * Math.min(1, left / rest.total), 14);
   }
   g.fillStyle = '#ffffff';
   g.textAlign = 'center';
   g.textBaseline = 'middle';
-  g.font = 'bold 132px sans-serif';
-  g.fillText(done ? '끝!' : mmss(left), W / 2, H / 2 - 6);
+  const t = done ? '끝!' : mmss(left);
+  g.font = 'bold ' + (t.length > 4 ? 92 : 112) + 'px sans-serif';
+  g.fillText(t, W / 2, H / 2 - 4);
   g.font = '30px sans-serif';
   g.globalAlpha = 0.85;
-  g.fillText(done ? '다음 세트 가요' : '쉬는 시간', W / 2, H - 34);
+  g.fillText(done ? '다음 세트!' : '휴식', W / 2, H - 38);
   g.globalAlpha = 1;
 }
 function renderPipBtn() {
@@ -1136,8 +1137,8 @@ async function pipOpen() {
   try {
     if (!pip.canvas) {
       pip.canvas = document.createElement('canvas');
-      pip.canvas.width = 480;
-      pip.canvas.height = 270;
+      pip.canvas.width = 300;   // 정사각형 = 안드로이드 작은 창이 가장 작게 뜸
+      pip.canvas.height = 300;
       pip.video = document.createElement('video');
       pip.video.muted = true;
       pip.video.playsInline = true;
