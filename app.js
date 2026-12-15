@@ -1,7 +1,7 @@
 /* IronLog — 웨이트 트레이닝 기록 (1단계: 달력 · 하루 기록 · 운동 추가 · 세트 입력) */
 'use strict';
 
-const APP_VERSION = '0.8.1';
+const APP_VERSION = '0.9.0';
 const STORE_KEY = 'ironlog-v1';
 const PARTS = ['가슴', '등', '하체', '어깨', '팔', '코어', '유산소'];
 const PART_COLOR = {
@@ -860,6 +860,7 @@ function renderSet() {
   const ex = getEx(it.ex);
   const fields = FIELDS[ex.type] || FIELDS.weight_reps;
   const prev = prevSets(it.ex, curDate);
+  const pos = itemPos();
 
   let rows = '<div class="set-row th"><span>세트</span><span>이전</span>' +
     fields.map(f => f[0] === 'w'
@@ -882,6 +883,7 @@ function renderSet() {
 
   $('setView').innerHTML =
     '<header class="viewbar"><button class="icon-btn back" data-back aria-label="뒤로">←</button><h2>' + esc(ex.name) + '</h2>' +
+    (pos.n > 1 ? '<span class="set-pos" aria-label="오늘 운동 ' + pos.n + '개 중 ' + (pos.i + 1) + '번째">' + (pos.i + 1) + '/' + pos.n + '</span>' : '') +
     ((ex.tips && ex.tips.length) || ex.mistake ? '<button class="icon-btn tip-btn" data-act="tips" aria-label="자세 팁">💡</button>' : '') +
     '<button class="head-btn" data-act="history">지난 기록</button></header>' +
     '<div class="scroll">' +
@@ -894,10 +896,48 @@ function renderSet() {
     '<button class="del" data-act="removeSet">− 마지막</button></div>' +
     '<input class="memo" id="setMemo" maxlength="80" placeholder="메모 (예: 그립 넓게, 어깨 살짝 불편)" value="' + esc(it.memo) + '">' +
     '<p class="hint">' + (prev ? '이전 기록: ' + dateLabel(prev.date) + '. ' : '') +
-    '“이전” 칸을 누르면 그 기록이 그대로 들어가요. 빈 칸으로 ✔ 를 누르면 흐린 숫자가 들어가요.<br>세트 번호를 누르면 웜업(W)으로 바뀌어요. 웜업은 세트 수·볼륨에서 빠져요.<br>✔ 누른 본세트만 달력과 통계에 반영돼요.</p>' +
+    '“이전” 칸을 누르면 그 기록이 그대로 들어가요. 빈 칸으로 ✔ 를 누르면 흐린 숫자가 들어가요.<br>세트 번호를 누르면 웜업(W)으로 바뀌어요. 웜업은 세트 수·볼륨에서 빠져요.<br>✔ 누른 본세트만 달력과 통계에 반영돼요.' + (pos.n > 1 ? '<br>화면을 왼쪽으로 밀면 다음 운동, 오른쪽으로 밀면 이전 운동이에요.' : '') + '</p>' +
     '</div>';
   updateSetStat();
 }
+
+/* 세트 입력 화면에서 옆으로 밀어 다음·이전 운동으로 */
+function itemPos() {
+  const day = db.days[curDate];
+  const items = day ? day.items : [];
+  return { items, n: items.length, i: items.findIndex(x => x.id === curItemId) };
+}
+function moveItem(dir) {
+  const pos = itemPos();
+  const k = pos.i + dir;
+  if (pos.i < 0 || k < 0 || k >= pos.n) {
+    if (pos.n > 1) toast(dir > 0 ? '마지막 운동이에요' : '첫 번째 운동이에요');
+    return;
+  }
+  curItemId = pos.items[k].id;
+  renderSet();
+  const sc = $('setView').querySelector('.scroll');
+  sc.scrollTop = 0;
+  sc.classList.add(dir > 0 ? 'slide-next' : 'slide-prev');
+}
+(() => {
+  let sx = 0, sy = 0, st = 0, on = false;
+  const v = $('setView');
+  v.addEventListener('touchstart', e => {
+    on = e.touches.length === 1 && stack[stack.length - 1] === v && !$('modal').classList.contains('open');
+    if (!on) return;
+    sx = e.touches[0].clientX; sy = e.touches[0].clientY; st = Date.now();
+  }, { passive: true });
+  v.addEventListener('touchend', e => {
+    if (!on) return;
+    on = false;
+    const t = e.changedTouches[0];
+    const dx = t.clientX - sx, dy = t.clientY - sy;
+    if (Date.now() - st > 700 || Math.abs(dx) < 70 || Math.abs(dx) < Math.abs(dy) * 1.8) return;
+    moveItem(dx < 0 ? 1 : -1);
+  }, { passive: true });
+  v.addEventListener('touchcancel', () => { on = false; }, { passive: true });
+})();
 
 /* 이전 기록에서 i번째 세트의 짝: 웜업은 웜업끼리, 본세트는 본세트끼리 순서대로 */
 function prevMatch(it, prev, i) {
