@@ -1,7 +1,7 @@
 /* IronLog — 웨이트 트레이닝 기록 (1단계: 달력 · 하루 기록 · 운동 추가 · 세트 입력) */
 'use strict';
 
-const APP_VERSION = '0.10.0';
+const APP_VERSION = '0.10.1';
 const STORE_KEY = 'ironlog-v1';
 const PARTS = ['가슴', '등', '하체', '어깨', '팔', '코어', '유산소'];
 const PART_COLOR = {
@@ -186,6 +186,16 @@ function fmtSet(type, s, unit) {
   if (type === 'reps') return v('r') + '회';
   if (type === 'time') return v('sec') + '초';
   return v('min') + '분' + (s.km != null && s.km !== '' ? ' ' + fmt(s.km) + 'km' : '');
+}
+/* lb로 적은 무게를 kg으로 함께 보여 주기: 45.4kg(100lb) */
+function lbToKgTxt(w) { return fmt(Math.round(num(w) * LB * 10) / 10) + 'kg'; }
+function wTxt(w, unit) {
+  if (w == null || w === '') return '-';
+  return unit === 'lb' ? lbToKgTxt(w) + '(' + fmt(w) + 'lb)' : fmt(w) + 'kg';
+}
+function cardSetTxt(ex, s, unit) {
+  if (ex.type === 'weight_reps' && unit === 'lb') return wTxt(s.w, unit) + '×' + (s.r == null || s.r === '' ? '-' : fmt(s.r));
+  return fmtSet(ex.type, s, unit);
 }
 function cloneSetAsPlan(type, s) {
   const o = { done: false };
@@ -374,14 +384,14 @@ function renderDay() {
     const ex = getEx(it.ex);
     const work = it.sets.filter(s => !s.warmup);
     const done = work.filter(s => s.done).length;
-    const setsTxt = it.sets.map(s => '<span class="' + (s.warmup ? 'warm' : s.done ? '' : 'plan') + '">' + (s.warmup ? 'W ' : '') + esc(fmtSet(ex.type, s, it.unit)) + '</span>').join(' · ');
+    const setsTxt = it.sets.map(s => '<span class="' + (s.warmup ? 'warm' : s.done ? '' : 'plan') + '">' + (s.warmup ? 'W ' : '') + esc(cardSetTxt(ex, s, it.unit)) + '</span>').join(' · ');
     html += '<div class="card" data-card="' + it.id + '" style="--pc:' + (PART_COLOR[ex.part] || PART_COLOR['기타']) + '">' +
       (items.length > 1 ? '<span class="drag-handle" data-drag="' + it.id + '" aria-label="끌어서 순서 바꾸기">≡</span>' : '') +
       '<button class="card-main" data-act="open" data-id="' + it.id + '">' +
       '<div class="card-title">' + esc(ex.name) + '</div>' +
       '<div class="card-meta"><span class="badge">' + esc(ex.part) + '</span><span class="badge">' + esc(ex.equip) + '</span>' +
       '<span class="progress' + (done ? '' : ' zero') + '">✔ ' + done + ' / ' + work.length + ' 세트</span>' +
-      (ex.type === 'weight_reps' && bestE1rm(it.sets) ? '<span class="badge orm">1RM ' + fmt(bestE1rm(it.sets)) + (it.unit === 'lb' ? 'lb' : '') + '</span>' : '') +
+      (ex.type === 'weight_reps' && bestE1rm(it.sets) ? '<span class="badge orm">1RM ' + (it.unit === 'lb' ? wTxt(bestE1rm(it.sets), 'lb') : fmt(bestE1rm(it.sets))) + '</span>' : '') +
       (it.sets.length > work.length ? '<span class="badge warm">웜업 ' + (it.sets.length - work.length) + '</span>' : '') + '</div>' +
       (it.sets.length ? '<div class="card-sets">' + setsTxt + '</div>' : '') +
       (it.memo ? '<div class="card-meta">📝 ' + esc(it.memo) + '</div>' : '') +
@@ -420,7 +430,7 @@ function wrapText(g, text, maxW) {
 }
 function imgSetText(ex, s, unit) {
   const v = f => (s[f] == null || s[f] === '') ? '-' : fmt(s[f]);
-  if (ex.type === 'weight_reps') return v('w') + (unit === 'lb' ? 'lb' : 'kg') + ' × ' + v('r');
+  if (ex.type === 'weight_reps') return wTxt(s.w, unit) + ' × ' + v('r');
   return fmtSet(ex.type, s, unit);
 }
 function drawDayImage(date) {
@@ -485,7 +495,7 @@ function drawDayImage(date) {
       const orm = ex.type === 'weight_reps' ? bestE1rm(it.sets) : 0;
       const meta = [ex.part, ex.equip + (ex.type === 'weight_reps' && volMul(ex) === 2 ? '(한 손 무게)' : ''), '✔ ' + doneN + '/' + work.length + '세트']
         .concat(vol ? [Math.round(vol).toLocaleString() + 'kg'] : [])
-        .concat(orm ? ['1RM ' + fmt(orm) + (it.unit === 'lb' ? 'lb' : 'kg')] : []);
+        .concat(orm ? ['1RM ' + wTxt(orm, it.unit)] : []);
       g.font = '28px ' + F;
       wrapText(g, meta.join('  ·  '), cw).forEach(l => { text(l, cx, yy, '28px ' + F, '#5b6475'); yy += 40; });
       yy += 8;
@@ -1135,7 +1145,7 @@ function updateSetStat() {
   const vol = done.reduce((a, s) => a + setVolume(ex, s, it.unit), 0);
   const orm = ex.type === 'weight_reps' ? bestE1rm(it.sets) : 0;
   $('setStat').textContent = (ex.type === 'weight_reps' ? Math.round(vol).toLocaleString() + 'kg · ' : '') + '✔ ' + done.length + ' / ' + work.length + ' 세트' +
-    (orm ? ' · 1RM ' + fmt(orm) + (it.unit === 'lb' ? 'lb' : 'kg') : '');
+    (orm ? ' · 1RM ' + wTxt(orm, it.unit) : '');
 }
 
 $('setView').addEventListener('input', e => {
