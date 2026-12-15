@@ -1,7 +1,7 @@
 /* IronLog — 웨이트 트레이닝 기록 (1단계: 달력 · 하루 기록 · 운동 추가 · 세트 입력) */
 'use strict';
 
-const APP_VERSION = '0.10.1';
+const APP_VERSION = '0.10.2';
 const STORE_KEY = 'ironlog-v1';
 const PARTS = ['가슴', '등', '하체', '어깨', '팔', '코어', '유산소'];
 const PART_COLOR = {
@@ -194,7 +194,7 @@ function wTxt(w, unit) {
   return unit === 'lb' ? lbToKgTxt(w) + '(' + fmt(w) + 'lb)' : fmt(w) + 'kg';
 }
 function cardSetTxt(ex, s, unit) {
-  if (ex.type === 'weight_reps' && unit === 'lb') return wTxt(s.w, unit) + '×' + (s.r == null || s.r === '' ? '-' : fmt(s.r));
+  if (ex.type === 'weight_reps') return wTxt(s.w, unit) + '×' + (s.r == null || s.r === '' ? '-' : fmt(s.r));
   return fmtSet(ex.type, s, unit);
 }
 function cloneSetAsPlan(type, s) {
@@ -391,7 +391,7 @@ function renderDay() {
       '<div class="card-title">' + esc(ex.name) + '</div>' +
       '<div class="card-meta"><span class="badge">' + esc(ex.part) + '</span><span class="badge">' + esc(ex.equip) + '</span>' +
       '<span class="progress' + (done ? '' : ' zero') + '">✔ ' + done + ' / ' + work.length + ' 세트</span>' +
-      (ex.type === 'weight_reps' && bestE1rm(it.sets) ? '<span class="badge orm">1RM ' + (it.unit === 'lb' ? wTxt(bestE1rm(it.sets), 'lb') : fmt(bestE1rm(it.sets))) + '</span>' : '') +
+      (ex.type === 'weight_reps' && bestE1rm(it.sets) ? '<span class="badge orm">1RM ' + wTxt(bestE1rm(it.sets), it.unit) + '</span>' : '') +
       (it.sets.length > work.length ? '<span class="badge warm">웜업 ' + (it.sets.length - work.length) + '</span>' : '') + '</div>' +
       (it.sets.length ? '<div class="card-sets">' + setsTxt + '</div>' : '') +
       (it.memo ? '<div class="card-meta">📝 ' + esc(it.memo) + '</div>' : '') +
