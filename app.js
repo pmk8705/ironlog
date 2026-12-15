@@ -1,7 +1,7 @@
 /* IronLog — 웨이트 트레이닝 기록 (1단계: 달력 · 하루 기록 · 운동 추가 · 세트 입력) */
 'use strict';
 
-const APP_VERSION = '0.9.0';
+const APP_VERSION = '0.10.0';
 const STORE_KEY = 'ironlog-v1';
 const PARTS = ['가슴', '등', '하체', '어깨', '팔', '코어', '유산소'];
 const PART_COLOR = {
@@ -351,7 +351,8 @@ function renderDay() {
   const isPast = date < today;
 
   let html = '<header class="viewbar"><button class="icon-btn back" data-back aria-label="뒤로">←</button>' +
-    '<h2>' + dateLabel(date) + (date === today ? '<span class="tag">오늘</span>' : '') + '</h2></header>' +
+    '<h2>' + dateLabel(date) + (date === today ? '<span class="tag">오늘</span>' : '') + '</h2>' +
+    (items.length ? '<button class="head-btn" data-act="shareImg" aria-label="이미지로 내보내기">📷 내보내기</button>' : '') + '</header>' +
     '<div class="scroll">' +
     '<div class="summary">' +
     '<button data-act="minutes"><span class="k">운동시간</span><span class="v">' + (st.minutes || '-') + '<small>분</small></span></button>' +
@@ -402,6 +403,164 @@ function renderDay() {
   $('dayView').querySelector('.scroll').scrollTop = top;
 }
 
+/* ───────── 하루 기록을 이미지로 내보내기 (제미나이 확인·다른 사람에게 보내기) ───────── */
+function rrect(g, x, y, w, h, r) {
+  g.beginPath();
+  g.moveTo(x + r, y); g.arcTo(x + w, y, x + w, y + h, r); g.arcTo(x + w, y + h, x, y + h, r);
+  g.arcTo(x, y + h, x, y, r); g.arcTo(x, y, x + w, y, r); g.closePath();
+}
+function wrapText(g, text, maxW) {
+  const out = []; let line = '';
+  for (const ch of String(text)) {
+    if (g.measureText(line + ch).width > maxW && line) { out.push(line); line = ch.trim() ? ch : ''; }
+    else line += ch;
+  }
+  if (line) out.push(line);
+  return out;
+}
+function imgSetText(ex, s, unit) {
+  const v = f => (s[f] == null || s[f] === '') ? '-' : fmt(s[f]);
+  if (ex.type === 'weight_reps') return v('w') + (unit === 'lb' ? 'lb' : 'kg') + ' × ' + v('r');
+  return fmtSet(ex.type, s, unit);
+}
+function drawDayImage(date) {
+  const day = db.days[date];
+  const items = day ? day.items : [];
+  const st = dayStats(date);
+  const W = 1080, P = 56, IW = W - P * 2;
+  const F = 'sans-serif';
+  const c = document.createElement('canvas');
+  const g = c.getContext('2d');
+  // 두 번 그림: 처음엔 높이만 재고(draw=false), 다음에 실제로 그림
+  const pass = draw => {
+    let y = 0;
+    const text = (t, x, yy, font, color, align) => {
+      if (!draw) return;
+      g.font = font; g.fillStyle = color; g.textAlign = align || 'left'; g.textBaseline = 'alphabetic';
+      g.fillText(t, x, yy);
+    };
+    if (draw) { g.fillStyle = '#1f2a44'; g.fillRect(0, 0, W, 210); }   // 바탕색은 마지막에 맨 뒤로 깐다
+    text('IronLog', P, 74, 'bold 32px ' + F, '#f2a65a');
+    const d = parseYmd(date);
+    text(d.getFullYear() + '년 ' + dateLabel(date), P, 150, 'bold 58px ' + F, '#ffffff');
+    y = 210 + 36;
+    // 요약 3칸
+    const boxes = [['운동시간', st.minutes ? st.minutes + '분' : '-'], ['완료 세트', st.sets + ' / ' + st.planned], ['볼륨', Math.round(st.vol).toLocaleString() + 'kg']];
+    const bw = (IW - 2 * 20) / 3;
+    boxes.forEach((b, i) => {
+      const x = P + i * (bw + 20);
+      if (draw) { g.fillStyle = '#ffffff'; rrect(g, x, y, bw, 140, 22); g.fill(); }
+      text(b[0], x + bw / 2, y + 50, '28px ' + F, '#5b6475', 'center');
+      text(b[1], x + bw / 2, y + 110, 'bold 46px ' + F, '#1f2a44', 'center');
+    });
+    y += 140 + 28;
+    // 부위
+    const parts = topParts(st, 7);
+    if (parts.length) {
+      let x = P;
+      g.font = 'bold 28px ' + F;
+      parts.forEach(pName => {
+        const t = pName + ' ' + st.parts[pName] + '세트';
+        const w = g.measureText(t).width + 40;
+        if (x + w > W - P) { x = P; y += 64; }
+        if (draw) { g.fillStyle = PART_COLOR[pName] || PART_COLOR['기타']; rrect(g, x, y, w, 50, 25); g.fill(); }
+        text(t, x + w / 2, y + 35, 'bold 28px ' + F, '#ffffff', 'center');
+        x += w + 12;
+      });
+      y += 50 + 32;
+    }
+    // 운동 카드
+    items.forEach((it, idx) => {
+      const ex = getEx(it.ex);
+      const pc = PART_COLOR[ex.part] || PART_COLOR['기타'];
+      const top = y;
+      const cx = P + 36, cw = IW - 56;
+      let yy = top + 62;
+      g.font = 'bold 40px ' + F;
+      const nameLines = wrapText(g, (idx + 1) + '. ' + ex.name, cw - 10);
+      nameLines.forEach((l, i) => { text(l, cx, yy, 'bold 40px ' + F, '#1f2a44'); yy += 50; });
+      const work = it.sets.filter(s => !s.warmup);
+      const doneN = work.filter(s => s.done).length;
+      const vol = work.filter(s => s.done).reduce((a, s) => a + setVolume(ex, s, it.unit), 0);
+      const orm = ex.type === 'weight_reps' ? bestE1rm(it.sets) : 0;
+      const meta = [ex.part, ex.equip + (ex.type === 'weight_reps' && volMul(ex) === 2 ? '(한 손 무게)' : ''), '✔ ' + doneN + '/' + work.length + '세트']
+        .concat(vol ? [Math.round(vol).toLocaleString() + 'kg'] : [])
+        .concat(orm ? ['1RM ' + fmt(orm) + (it.unit === 'lb' ? 'lb' : 'kg')] : []);
+      g.font = '28px ' + F;
+      wrapText(g, meta.join('  ·  '), cw).forEach(l => { text(l, cx, yy, '28px ' + F, '#5b6475'); yy += 40; });
+      yy += 8;
+      // 세트 칸
+      let x = cx, rowTop = yy;
+      g.font = 'bold 30px ' + F;
+      let wN = 0, nN = 0;
+      it.sets.forEach(s => {
+        const label = s.warmup ? 'W' + (++wN) : String(++nN);
+        const t = imgSetText(ex, s, it.unit) + (s.done ? '' : ' (안 함)');
+        const lw = 46, w = lw + g.measureText(t).width + 30;
+        if (x + w > cx + cw) { x = cx; rowTop += 66; }
+        if (draw) {
+          g.fillStyle = s.warmup ? '#eef0f4' : s.done ? pc + '22' : '#ffffff';
+          rrect(g, x, rowTop, w, 54, 14); g.fill();
+          if (!s.done) { g.setLineDash([6, 5]); g.strokeStyle = '#c9d0dc'; g.lineWidth = 2; g.stroke(); g.setLineDash([]); }
+        }
+        text(label, x + 12 + lw / 2 - 6, rowTop + 38, 'bold 24px ' + F, s.warmup ? '#868e96' : pc, 'center');
+        text(t, x + lw + 8, rowTop + 38, 'bold 30px ' + F, s.done && !s.warmup ? '#1f2a44' : '#868e96');
+        x += w + 10;
+      });
+      yy = (it.sets.length ? rowTop + 54 : yy) + 20;
+      if (it.memo) {
+        g.font = '28px ' + F;
+        wrapText(g, '메모: ' + it.memo, cw).forEach(l => { yy += 34; text(l, cx, yy, '28px ' + F, '#5b6475'); });
+        yy += 20;
+      }
+      const h = yy - top + 12;
+      if (draw) {
+        // 카드 높이는 다 그린 뒤에 알 수 있어서, 카드 바탕은 글씨 뒤(destination-over)로 깐다
+        g.save(); g.globalCompositeOperation = 'destination-over';
+        g.fillStyle = pc; rrect(g, P, top, 12, h, 6); g.fill();
+        g.fillStyle = '#ffffff'; rrect(g, P, top, IW, h, 22); g.fill();
+        g.restore();
+      }
+      y = top + h + 22;
+    });
+    y += 10;
+    text('IronLog로 기록 · ' + date, W / 2, y + 30, '24px ' + F, '#9aa3b2', 'center');
+    return y + 64;
+  };
+  c.width = W;
+  c.height = pass(false);
+  pass(true);
+  g.save(); g.globalCompositeOperation = 'destination-over';   // 바탕(맨 뒤)
+  g.fillStyle = '#f4f6fa'; g.fillRect(0, 0, W, c.height); g.restore();
+  return c;
+}
+async function openDayImage() {
+  const date = curDate;
+  const c = drawDayImage(date);
+  const blob = await new Promise(r => c.toBlob(r, 'image/png'));
+  if (!blob) { toast('이미지를 만들지 못했어요'); return; }
+  const name = 'ironlog-' + date + '.png';
+  const file = new File([blob], name, { type: 'image/png' });
+  const url = URL.createObjectURL(blob);
+  const canShare = !!(navigator.canShare && navigator.canShare({ files: [file] }));
+  openModal('<h3>' + dateLabel(date) + ' 운동 이미지</h3>' +
+    '<img class="share-img" src="' + url + '" alt="운동 기록 이미지">' +
+    '<div class="modal-foot">' +
+    (canShare ? '<button class="ok" id="imgShare">공유하기</button>' : '') +
+    '<button id="imgSave"' + (canShare ? '' : ' class="ok"') + '>사진으로 저장</button></div>' +
+    '<p class="hint">' + (canShare ? '공유하기로 제미나이·카카오톡 등에 바로 보낼 수 있어요.' : '저장한 이미지를 제미나이·카카오톡 등에 보내면 돼요.') + '</p>');
+  if (canShare) $('imgShare').onclick = async () => {
+    try { await navigator.share({ files: [file], title: 'IronLog ' + dateLabel(date) }); }
+    catch (e) { if (e && e.name !== 'AbortError') toast('공유하지 못했어요. 사진으로 저장해 주세요.'); }
+  };
+  $('imgSave').onclick = () => {
+    const a = document.createElement('a');
+    a.href = url; a.download = name;
+    document.body.appendChild(a); a.click(); a.remove();
+    toast('이미지를 저장했어요 (다운로드 폴더)');
+  };
+}
+
 function findItem(id) {
   const day = db.days[curDate];
   return day ? day.items.find(it => it.id === id) : null;
@@ -428,6 +587,7 @@ $('dayView').addEventListener('click', e => {
   const act = b.dataset.act;
   if (act === 'add') return openPicker();
   if (act === 'open') return openSet(b.dataset.id);
+  if (act === 'shareImg') return openDayImage();
   if (act === 'minutes') {
     const day = db.days[curDate];
     const cur = day && day.minutes != null ? day.minutes : '';
