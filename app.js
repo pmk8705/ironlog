@@ -1,7 +1,7 @@
 /* IronLog — 웨이트 트레이닝 기록 (1단계: 달력 · 하루 기록 · 운동 추가 · 세트 입력) */
 'use strict';
 
-const APP_VERSION = '0.10.2';
+const APP_VERSION = '0.11.0';
 const STORE_KEY = 'ironlog-v1';
 const PARTS = ['가슴', '등', '하체', '어깨', '팔', '코어', '유산소'];
 const PART_COLOR = {
@@ -246,6 +246,7 @@ window.addEventListener('popstate', e => {
     if (el === $('setView')) { renderDay(); renderCalendar(); }
     if (el === $('dayView')) renderCalendar();
   }
+  if (stack[stack.length - 1] === $('statsView')) renderStats();   // 통계에서 연 하루를 닫고 돌아오면 숫자 갱신
   if (afterPop) { const fn = afterPop; afterPop = null; fn(); }
 });
 document.addEventListener('click', e => { if (e.target.closest('[data-back]')) goBack(); });
@@ -344,6 +345,174 @@ $('calGrid').addEventListener('touchend', e => {
   touchX = null;
   if (Math.abs(dx) > 60 && Math.abs(dy) < 50) moveMonth(dx < 0 ? 1 : -1);
 }, { passive: true });
+
+/* ───────── 통계 (주 / 월 / 년) ───────── */
+const stat = { mode: 'week', anchor: todayStr(), metric: 'vol' };
+function statRange(mode, anchor) {
+  const a = parseYmd(anchor);
+  let start, end, buckets = [];
+  if (mode === 'week') {
+    start = new Date(a.getFullYear(), a.getMonth(), a.getDate() - a.getDay());   // 일요일 시작 (달력과 같게)
+    end = new Date(start.getFullYear(), start.getMonth(), start.getDate() + 6);
+    for (let i = 0; i < 7; i++) {
+      const d = new Date(start.getFullYear(), start.getMonth(), start.getDate() + i);
+      buckets.push({ from: ymd(d), to: ymd(d), label: WEEKDAYS[i], day: ymd(d) });
+    }
+  } else if (mode === 'month') {
+    start = new Date(a.getFullYear(), a.getMonth(), 1);
+    end = new Date(a.getFullYear(), a.getMonth() + 1, 0);
+    for (let i = 1; i <= end.getDate(); i++) {
+      const d = new Date(a.getFullYear(), a.getMonth(), i);
+      buckets.push({ from: ymd(d), to: ymd(d), label: (i === 1 || i % 5 === 0) ? String(i) : '', day: ymd(d) });
+    }
+  } else {
+    start = new Date(a.getFullYear(), 0, 1);
+    end = new Date(a.getFullYear(), 11, 31);
+    for (let m = 0; m < 12; m++) {
+      buckets.push({ from: ymd(new Date(a.getFullYear(), m, 1)), to: ymd(new Date(a.getFullYear(), m + 1, 0)), label: (m + 1) + '월', month: m });
+    }
+  }
+  return { from: ymd(start), to: ymd(end), buckets };
+}
+function statShift(mode, anchor, dir) {
+  const a = parseYmd(anchor);
+  if (mode === 'week') a.setDate(a.getDate() + 7 * dir);
+  else if (mode === 'month') { a.setDate(1); a.setMonth(a.getMonth() + dir); }
+  else { a.setMonth(0, 1); a.setFullYear(a.getFullYear() + dir); }
+  return ymd(a);
+}
+function statSum(from, to) {
+  const s = { days: 0, minutes: 0, sets: 0, vol: 0, parts: {}, ex: {} };
+  Object.keys(db.days).forEach(k => {
+    if (k < from || k > to) return;
+    const st = dayStats(k);
+    if (!st.sets) return;
+    s.days++; s.minutes += st.minutes; s.sets += st.sets; s.vol += st.vol;
+    Object.keys(st.parts).forEach(p => { s.parts[p] = (s.parts[p] || 0) + st.parts[p]; });
+    db.days[k].items.forEach(it => {
+      const ex = getEx(it.ex);
+      const done = it.sets.filter(x => x.done && !x.warmup);
+      if (!done.length) return;
+      const e = s.ex[it.ex] || (s.ex[it.ex] = { sets: 0, vol: 0, days: 0, orm: 0 });
+      e.sets += done.length; e.days++;
+      e.vol += done.reduce((a, x) => a + setVolume(ex, x, it.unit), 0);
+      if (ex.type === 'weight_reps') e.orm = Math.max(e.orm, bestE1rm(it.sets, x => toKg(x.w, it.unit)));
+    });
+  });
+  return s;
+}
+function statTitle(mode, r) {
+  const f = parseYmd(r.from), t = parseYmd(r.to);
+  if (mode === 'week') return (f.getMonth() + 1) + '월 ' + f.getDate() + '일 – ' + (t.getMonth() + 1 !== f.getMonth() + 1 ? (t.getMonth() + 1) + '월 ' : '') + t.getDate() + '일';
+  if (mode === 'month') return f.getFullYear() + '년 ' + (f.getMonth() + 1) + '월';
+  return f.getFullYear() + '년';
+}
+function shortDate(k) { const d = parseYmd(k); return (d.getMonth() + 1) + '월 ' + d.getDate() + '일'; }
+function hoursTxt(min) { return min >= 60 ? Math.floor(min / 60) + '시간 ' + (min % 60 ? (min % 60) + '분' : '') : min + '분'; }
+function volTxt(kg) { return kg >= 10000 ? (kg / 1000).toFixed(1) + 't' : Math.round(kg).toLocaleString() + 'kg'; }
+function diffTxt(cur, prev) {
+  if (!prev) return cur ? '<span class="diff">비교할 기록 없음</span>' : '';
+  const p = Math.round((cur - prev) / prev * 100);
+  if (p === 0) return '<span class="diff">지난번과 같음</span>';
+  return '<span class="diff ' + (p > 0 ? 'up' : 'down') + '">' + (p > 0 ? '▲' : '▼') + Math.abs(p) + '%</span>';
+}
+function openStats() {
+  stat.anchor = todayStr();
+  renderStats();
+  openLayer($('statsView'));
+  $('statsView').querySelector('.scroll').scrollTop = 0;
+}
+function renderStats() {
+  const mode = stat.mode, today = todayStr();
+  const r = statRange(mode, stat.anchor);
+  const pr = statRange(mode, statShift(mode, stat.anchor, -1));
+  const isNow = today >= r.from && today <= r.to;
+  // 진행 중인 기간은 지난 기간의 "같은 날까지"와 비교 (12월 1~16일 ↔ 11월 1~16일)
+  let prevTo = pr.to;
+  if (isNow) {
+    const f = parseYmd(r.from), n = Math.round((parseYmd(today) - f) / 86400000);
+    const pf = parseYmd(pr.from), cut = ymd(new Date(pf.getFullYear(), pf.getMonth(), pf.getDate() + n));
+    if (cut < prevTo) prevTo = cut;
+  }
+  const cur = statSum(r.from, r.to), prev = statSum(pr.from, prevTo);
+  const prevName = { week: '지난주', month: '지난달', year: '작년' }[mode];
+  const M = { vol: ['볼륨', b => b.vol, volTxt], minutes: ['시간', b => b.minutes, v => v >= 60 ? (v / 60).toFixed(1) + 'h' : v + '분'], sets: ['세트', b => b.sets, v => v + ''] }[stat.metric];
+
+  let html = '<header class="viewbar"><button class="icon-btn back" data-back aria-label="뒤로">←</button><h2>통계</h2></header>' +
+    '<div class="scroll">' +
+    '<div class="seg">' + [['week', '주'], ['month', '월'], ['year', '년']].map(m =>
+      '<button data-st-mode="' + m[0] + '" class="' + (mode === m[0] ? 'on' : '') + '">' + m[1] + '</button>').join('') + '</div>' +
+    '<div class="st-nav"><button class="icon-btn" data-st-move="-1" aria-label="이전">‹</button>' +
+    '<b>' + statTitle(mode, r) + (isNow ? '<span class="tag">' + { week: '이번 주', month: '이번 달', year: '올해' }[mode] + '</span>' : '') + '</b>' +
+    '<button class="icon-btn" data-st-move="1" aria-label="다음"' + (r.to >= today ? ' disabled' : '') + '>›</button></div>';
+
+  const boxes = [
+    ['운동한 날', cur.days + '<small>일</small>', diffTxt(cur.days, prev.days)],
+    ['운동시간', hoursTxt(cur.minutes).replace(/(\d+)(시간|분)/g, '$1<small>$2</small>'), diffTxt(cur.minutes, prev.minutes)],
+    ['완료 세트', cur.sets + '<small>세트</small>', diffTxt(cur.sets, prev.sets)],
+    ['볼륨', volTxt(cur.vol).replace(/(t|kg)$/, '<small>$1</small>'), diffTxt(cur.vol, prev.vol)]
+  ];
+  html += '<div class="st-boxes">' + boxes.map(b => '<div><span class="k">' + b[0] + '</span><span class="v">' + b[1] + '</span>' + b[2] + '</div>').join('') + '</div>' +
+    '<p class="st-cmp">' + prevName + (prevTo !== pr.to ? ' 같은 기간(' + shortDate(pr.from) + ' – ' + shortDate(prevTo) + ')' : '(' + statTitle(mode, pr) + ')') + '과 비교</p>';
+
+  // 막대그래프
+  const vals = r.buckets.map(b => { const s = statSum(b.from, b.to); return M[1](s); });
+  const max = Math.max.apply(null, vals.concat([0]));
+  html += '<div class="st-card"><div class="st-card-head"><b>' + { week: '요일별', month: '날짜별', year: '달별' }[mode] + ' ' + M[0] + '</b>' +
+    '<div class="seg small">' + [['vol', '볼륨'], ['minutes', '시간'], ['sets', '세트']].map(m =>
+      '<button data-st-metric="' + m[0] + '" class="' + (stat.metric === m[0] ? 'on' : '') + '">' + m[1] + '</button>').join('') + '</div></div>' +
+    '<div class="st-chart ' + mode + '">' + r.buckets.map((b, i) => {
+      const v = vals[i], h = max ? Math.max(v ? 4 : 0, Math.round(v / max * 84)) : 0;   // 위에 숫자 자리 남김
+      const isToday = b.day === today || (b.month != null && isNow && parseYmd(today).getMonth() === b.month);
+      const tap = b.day ? ' data-st-day="' + b.day + '"' : (b.month != null ? ' data-st-month="' + b.month + '"' : '');
+      return '<button class="st-col' + (isToday ? ' now' : '') + '"' + tap + (v ? '' : ' tabindex="-1"') + '>' +
+        (mode !== 'month' && v ? '<span class="st-val">' + M[2](v) + '</span>' : '') +
+        '<span class="st-bar" style="height:' + h + '%"></span><span class="st-lab">' + b.label + '</span></button>';
+    }).join('') + '</div>' +
+    '<p class="st-hint">' + (mode === 'year' ? '막대를 누르면 그 달을 보여 줘요.' : '막대를 누르면 그날 기록을 열어요.') + (mode === 'month' && max ? ' 가장 많은 날: ' + M[2](max) : '') + '</p></div>';
+
+  // 부위별
+  const parts = Object.keys(cur.parts).sort((a, b) => cur.parts[b] - cur.parts[a]);
+  if (parts.length) {
+    html += '<div class="st-card"><div class="st-card-head"><b>부위별 세트</b></div>' +
+      '<div class="st-stack">' + parts.map(pn => '<span style="flex:' + cur.parts[pn] + ';background:' + (PART_COLOR[pn] || PART_COLOR['기타']) + '"></span>').join('') + '</div>' +
+      '<div class="st-parts">' + parts.map(pn => {
+        const pc = Math.round(cur.parts[pn] / cur.sets * 100);
+        return '<div><i style="background:' + (PART_COLOR[pn] || PART_COLOR['기타']) + '"></i><span>' + esc(pn) + '</span><b>' + cur.parts[pn] + '세트</b><small>' + pc + '%</small></div>';
+      }).join('') + '</div></div>';
+  }
+
+  // 많이 한 운동
+  const exs = Object.keys(cur.ex).sort((a, b) => cur.ex[b].sets - cur.ex[a].sets || cur.ex[b].vol - cur.ex[a].vol).slice(0, 10);
+  if (exs.length) {
+    html += '<div class="st-card"><div class="st-card-head"><b>많이 한 운동</b><small>세트 수 순</small></div>' +
+      exs.map((id, i) => {
+        const e = cur.ex[id], ex = getEx(id);
+        return '<div class="st-ex"><span class="n">' + (i + 1) + '</span><div><b>' + esc(ex.name) + '</b><small>' +
+          e.days + '일 · ' + e.sets + '세트' + (e.vol ? ' · ' + volTxt(e.vol) : '') + (e.orm ? ' · 최고 1RM ' + fmt(e.orm) + 'kg' : '') + '</small></div></div>';
+      }).join('') + '</div>';
+  }
+  if (!cur.days) html += '<div class="empty"><b>이 기간에는 기록이 없어요</b>‹ 버튼으로 지난 기간을 볼 수 있어요.</div>';
+  html += '</div>';
+
+  const sc = $('statsView').querySelector('.scroll');
+  const top = sc ? sc.scrollTop : 0;
+  $('statsView').innerHTML = html;
+  $('statsView').querySelector('.scroll').scrollTop = top;
+}
+$('openStats').onclick = openStats;
+$('statsView').addEventListener('click', e => {
+  const b = e.target.closest('button');
+  if (!b) return;
+  if (b.dataset.stMode) { stat.mode = b.dataset.stMode; renderStats(); return; }
+  if (b.dataset.stMetric) { stat.metric = b.dataset.stMetric; renderStats(); return; }
+  if (b.dataset.stMove) { stat.anchor = statShift(stat.mode, stat.anchor, Number(b.dataset.stMove)); renderStats(); return; }
+  if (b.dataset.stMonth != null && b.dataset.stMonth !== '') {
+    const y = parseYmd(stat.anchor).getFullYear();
+    stat.mode = 'month'; stat.anchor = ymd(new Date(y, Number(b.dataset.stMonth), 1)); renderStats(); return;
+  }
+  if (b.dataset.stDay && db.days[b.dataset.stDay]) openDay(b.dataset.stDay);
+});
 
 /* ───────── 하루 기록 ───────── */
 function openDay(date) {

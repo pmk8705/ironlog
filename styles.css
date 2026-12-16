@@ -465,3 +465,51 @@ button.set-no:active { background: #e8f5ec; }
 /* 하루 기록 이미지 내보내기 */
 .share-img { display: block; width: 100%; max-height: 60vh; object-fit: contain; object-position: top; border-radius: 12px; border: 1px solid var(--line); background: #f4f6fa; margin-bottom: 10px; }
 #dayView .viewbar .head-btn { font-size: 13px; padding: 0 10px; }
+
+/* 통계 */
+#statsView { z-index: 9; }   /* 하루 기록(10)이 통계 위에 열리게 */
+.seg { display: flex; background: var(--bg-soft); border-radius: 12px; padding: 3px; gap: 3px; margin-bottom: 10px; }
+.seg button { flex: 1; height: 38px; border-radius: 9px; font-size: 15px; font-weight: 600; color: var(--text-2); }
+.seg button.on { background: #fff; color: var(--navy); box-shadow: 0 1px 3px rgba(0,0,0,.12); }
+.seg.small { margin: 0; padding: 2px; border-radius: 9px; flex: none; }
+.seg.small button { flex: none; height: 28px; padding: 0 10px; font-size: 12px; border-radius: 7px; }
+.st-nav { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; }
+.st-nav b { font-size: 17px; color: var(--navy); }
+.st-nav .tag { font-size: 12px; color: #fff; background: var(--primary); border-radius: 10px; padding: 1px 8px; margin-left: 6px; vertical-align: 2px; font-weight: 600; }
+.st-nav .icon-btn:disabled { opacity: .25; }
+.st-boxes { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.st-boxes > div { background: var(--bg-soft); border-radius: var(--radius); padding: 10px 12px; }
+.st-boxes .k { display: block; font-size: 12px; color: var(--text-2); }
+.st-boxes .v { display: block; font-size: 22px; font-weight: 700; color: var(--navy); margin: 2px 0; }
+.st-boxes .v small { font-size: 12px; font-weight: 500; color: var(--text-2); margin: 0 2px 0 1px; }
+.diff { font-size: 12px; font-weight: 600; color: var(--text-3); }
+.diff.up { color: var(--done-line); }
+.diff.down { color: var(--danger); }
+.diff.new { color: var(--primary); }
+.st-cmp { font-size: 11px; color: var(--text-3); margin: 6px 2px 12px; }
+.st-card { border: 1px solid var(--line); border-radius: var(--radius); padding: 12px; margin-bottom: 12px; background: #fff; }
+.st-card-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 10px; }
+.st-card-head b { font-size: 15px; }
+.st-card-head small { font-size: 12px; color: var(--text-3); }
+.st-chart { display: flex; align-items: stretch; height: 170px; gap: 4px; }
+.st-chart.month { gap: 2px; }
+.st-col { flex: 1; min-width: 0; display: flex; flex-direction: column; justify-content: flex-end; align-items: center; padding: 0; position: relative; }
+.st-bar { width: 100%; max-width: 34px; background: #b9cdf7; border-radius: 5px 5px 2px 2px; flex: none; }
+.st-col.now .st-bar { background: var(--primary); }
+.st-col .st-val { font-size: 10px; color: var(--text-2); margin-bottom: 2px; white-space: nowrap; }
+.st-lab { height: 18px; line-height: 18px; font-size: 11px; color: var(--text-3); flex: none; white-space: nowrap; }
+.st-col.now .st-lab { color: var(--primary); font-weight: 700; }
+.st-chart.month .st-bar { border-radius: 3px 3px 1px 1px; }
+.st-hint { font-size: 11px; color: var(--text-3); margin: 8px 0 0; }
+.st-stack { display: flex; height: 14px; border-radius: 7px; overflow: hidden; gap: 2px; margin-bottom: 10px; }
+.st-parts { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 12px; }
+.st-parts div { display: flex; align-items: center; gap: 6px; font-size: 14px; }
+.st-parts i { width: 10px; height: 10px; border-radius: 3px; flex: none; }
+.st-parts span { flex: 1; }
+.st-parts small { color: var(--text-3); font-size: 12px; width: 34px; text-align: right; }
+.st-ex { display: flex; align-items: center; gap: 10px; padding: 8px 0; border-top: 1px solid var(--line); }
+.st-card-head + .st-ex { border-top: 0; }
+.st-ex .n { width: 24px; height: 24px; border-radius: 12px; background: var(--bg-soft); font-size: 12px; font-weight: 700; display: flex; align-items: center; justify-content: center; flex: none; color: var(--text-2); }
+.st-ex div { min-width: 0; }
+.st-ex b { display: block; font-size: 15px; }
+.st-ex small { display: block; font-size: 12px; color: var(--text-2); margin-top: 1px; }
